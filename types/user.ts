@@ -9,6 +9,12 @@ export interface AppUser {
   photoURL?: string;
   email: string;
   pushToken: string;
+  /**
+   * Set by the Profile toggle. pushToken "" alone can't mean "off": new
+   * accounts and server-pruned dead tokens are "" too, and those should
+   * re-sync on launch. This flag is the only thing that blocks the re-sync.
+   */
+  pushDisabled?: boolean;
   role?: "admin" | null;
   /** Last known device location, used for geo-targeted alerts */
   location?: UserLocation | null;

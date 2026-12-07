@@ -22,6 +22,8 @@ export const sendBatchNotifications = async (
     const messages = batch.map((token) => ({
       to: token,
       sound: "default",
+      // Matches the server send, so the test rehearses real delivery
+      priority: "high",
       title: "Stadium Takeover",
       body: `CLICK HERE to join next takeover starting in ${delaySeconds} seconds`,
       data: {

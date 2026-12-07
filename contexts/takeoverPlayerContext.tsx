@@ -269,6 +269,9 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
     playAtMsRef.current = parseInt(playAt, 10);
     setSessionParams(params);
     setPhase("resolving");
+    // No-op when an offset is already measured; retries one that fell back to
+    // the local clock (the countdown picks up the offset as soon as it lands)
+    void timeSync.initialize();
 
     const sendId = params.sendId ?? null;
     sendIdRef.current = sendId;
@@ -539,10 +542,13 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
 
     const updateCountdown = () => {
       const now = timeSync.getSyncedTime();
-      const remaining = Math.floor((targetTimestamp - now) / 1000);
+      const msLeft = targetTimestamp - now;
 
-      if (remaining > 0) {
-        setCountdown(remaining);
+      // Compare in ms: the old floor(msLeft / 1000) > 0 hit zero with up to
+      // 999 ms still left, so every on-time device started ~1 s early
+      // (delivery telemetry: lateBySec -0.87…-0.99).
+      if (msLeft > 0) {
+        setCountdown(Math.ceil(msLeft / 1000));
         return;
       }
 

@@ -383,6 +383,8 @@ export const UserProfileScreen: React.FC = () => {
       } else {
         updatedData.pushToken = "";
       }
+      // Stops the launch-time token sync from switching push back on
+      updatedData.pushDisabled = !pushEnabled;
 
       await dbService.collection("users").update(firebaseUser.uid, updatedData);
       const userData = await dbService

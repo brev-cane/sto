@@ -48,6 +48,7 @@ export default function ImprovedPushPermissionComponent() {
         pushToken &&
         pushToken.startsWith("ExponentPushToken[") &&
         userDoc?.id &&
+        !userDoc.pushDisabled && // switched off in Profile
         pushToken !== userDoc.pushToken
       ) {
         await dbService

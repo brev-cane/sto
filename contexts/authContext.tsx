@@ -180,6 +180,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       return;
     }
 
+    // Switched off in Profile: don't hand the token back
+    if (userDoc.pushDisabled) return;
+
     // Already synced
     if (userDoc.pushToken === expoPushToken) {
       setPushTokenSynced(true);

@@ -405,6 +405,21 @@ export default function AdminScreen() {
       console.log("Params :", params);
       const result = await sendNotification(params);
       Sentry.captureMessage(JSON.stringify(result.data));
+      // The call succeeds even when Expo rejects tickets; surface those.
+      const { results } = (result.data as any) ?? {};
+      if (results?.failed > 0) {
+        const lines = (results.errors ?? [])
+          .flatMap((e: any) => e?.errors ?? [])
+          .map(
+            (e: any) =>
+              `${e.code}${e.count ? ` (${e.count})` : ""}: ${e.message}` +
+              (e.hint ? `\n${e.hint}` : ""),
+          );
+        Alert.alert(
+          `${results.failed} of ${results.total} not sent`,
+          lines.join("\n\n") || "Unknown error",
+        );
+      }
     } catch (err: any) {
       Sentry.captureException(err);
       console.error("Error sending notification:", err);

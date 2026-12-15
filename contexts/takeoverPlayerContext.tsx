@@ -46,9 +46,19 @@ export type Phase =
   | "missed"
   | "error";
 
-/** How far player.currentTime may drift from the server clock before we seek. */
-const DRIFT_TOLERANCE_SEC = 1.25;
-const DRIFT_CHECK_INTERVAL_MS = 3000;
+/**
+ * Drift from the server clock: past SEEK_DRIFT_SEC we jump; between
+ * DRIFT_DEADBAND_SEC and that we play 5% fast/slow until caught up, which
+ * nobody notices. Telemetry showed a steady ~0.4 s that the old 1.25 s seek
+ * threshold never touched. 5% at 1 s checks moves ≤0.05 s per check, so the
+ * deadband can't be overshot.
+ */
+const SEEK_DRIFT_SEC = 1;
+const DRIFT_DEADBAND_SEC = 0.05;
+const CATCH_UP_RATE = 0.05;
+const DRIFT_CHECK_INTERVAL_MS = 1000;
+/** A takeover re-measures the clock unless its offset is fresher than this. */
+const SESSION_CLOCK_MAX_AGE_MS = 10 * 60 * 1000;
 /**
  * Late joiners get a short artificial countdown before we seek+play, instead
  * of a cold seek. Without this, the freshly-created native player has zero
@@ -130,6 +140,9 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
   const sendIdRef = useRef<string | null>(null);
   const maxDriftRef = useRef(0);
   const seekCountRef = useRef(0);
+  // Signed drift sum/count: shows whether playback runs ahead or behind
+  const aheadSumRef = useRef(0);
+  const aheadCountRef = useRef(0);
 
   const currentEntry = entries?.[currentIndex] ?? null;
   const currentUri = currentEntry?.uri ?? null;
@@ -150,6 +163,8 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
     (player) => {
       if (player) {
         player.loop = false;
+        // Catch-up speed changes (see resync) must not shift the pitch
+        player.preservesPitch = true;
         // A takeover must survive the user leaving the app, but the two media
         // types get there differently: video entries auto-enter Picture in
         // Picture (see the VideoView props on the Video screen and the
@@ -196,6 +211,9 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
       endReason,
       maxDriftSec: Math.round(maxDriftRef.current * 100) / 100,
       seekCount: seekCountRef.current,
+      meanAheadSec: aheadCountRef.current
+        ? Math.round((aheadSumRef.current / aheadCountRef.current) * 100) / 100
+        : null,
     });
     void flushTelemetry(sendId);
   }, []);
@@ -269,14 +287,16 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
     playAtMsRef.current = parseInt(playAt, 10);
     setSessionParams(params);
     setPhase("resolving");
-    // No-op when an offset is already measured; retries one that fell back to
-    // the local clock (the countdown picks up the offset as soon as it lands)
-    void timeSync.initialize();
+    // Re-measures unless the offset is fresh and trusted; the countdown picks
+    // up the new offset as soon as it lands
+    void timeSync.initialize(SESSION_CLOCK_MAX_AGE_MS);
 
     const sendId = params.sendId ?? null;
     sendIdRef.current = sendId;
     maxDriftRef.current = 0;
     seekCountRef.current = 0;
+    aheadSumRef.current = 0;
+    aheadCountRef.current = 0;
     mark(sendId, {
       sessionStartAt: Date.now(),
       playAt: playAtMsRef.current,
@@ -436,11 +456,20 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
     // would thrash; the next tick catches up once it is ready.
     const p = playerRef.current;
     if (!p || p.status !== "readyToPlay") return;
-    const drift = Math.abs(p.currentTime - location.offsetSec);
+    const ahead = p.currentTime - location.offsetSec; // < 0 = behind
+    const drift = Math.abs(ahead);
     if (drift > maxDriftRef.current) maxDriftRef.current = drift;
-    if (drift > DRIFT_TOLERANCE_SEC) {
+    aheadSumRef.current += ahead;
+    aheadCountRef.current++;
+    if (drift > SEEK_DRIFT_SEC) {
       seekCountRef.current++;
       p.currentTime = location.offsetSec;
+      p.playbackRate = 1;
+    } else {
+      const rate =
+        drift > DRIFT_DEADBAND_SEC ? 1 - Math.sign(ahead) * CATCH_UP_RATE : 1;
+      // Native rate is a Float32 (0.95 reads back as 0.9499…); only set on change
+      if (Math.abs(p.playbackRate - rate) > 0.001) p.playbackRate = rate;
     }
     if (!p.playing) p.play();
   }, [endWith]);

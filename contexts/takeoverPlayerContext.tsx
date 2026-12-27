@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { flush as flushTelemetry, mark } from "@/services/takeoverTelemetry";
 import { timeSync } from "@/services/timeSync";
 import { videoSync } from "@/services/videoSync";
@@ -52,10 +52,13 @@ export type Phase =
  * nobody notices. Telemetry showed a steady ~0.4 s that the old 1.25 s seek
  * threshold never touched. 5% at 1 s checks moves ≤0.05 s per check, so the
  * deadband can't be overshot.
+ *
+ * Not on iOS: every AVPlayer rate change mutes the audio for ~0.25 s, so there
+ * we only seek past SEEK_DRIFT_SEC and accept smaller drift.
  */
 const SEEK_DRIFT_SEC = 1;
 const DRIFT_DEADBAND_SEC = 0.05;
-const CATCH_UP_RATE = 0.05;
+const CATCH_UP_RATE = Platform.OS === "ios" ? 0 : 0.05;
 const DRIFT_CHECK_INTERVAL_MS = 1000;
 /** A takeover re-measures the clock unless its offset is fresher than this. */
 const SESSION_CLOCK_MAX_AGE_MS = 10 * 60 * 1000;
@@ -464,7 +467,8 @@ export function TakeoverPlayerProvider({ children }: { children: ReactNode }) {
     if (drift > SEEK_DRIFT_SEC) {
       seekCountRef.current++;
       p.currentTime = location.offsetSec;
-      p.playbackRate = 1;
+      // Even re-setting the same rate reaches AVPlayer; only set on change
+      if (Math.abs(p.playbackRate - 1) > 0.001) p.playbackRate = 1;
     } else {
       const rate =
         drift > DRIFT_DEADBAND_SEC ? 1 - Math.sign(ahead) * CATCH_UP_RATE : 1;

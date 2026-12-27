@@ -25,6 +25,7 @@ import {
   Clock,
   FlaskConical,
   FolderCog,
+  MapPin,
   RefreshCw,
   GalleryHorizontal,
   ImagePlus,
@@ -75,6 +76,9 @@ let autoRefreshedThisLaunch = false;
 /** Mirrors NOTIFIABLE_CACHE_TTL_MS in stoFunctions/functions/index.js */
 const LOCATIONS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
+const DEFAULT_DELAY_SECONDS = 30;
+const ADMIN_ONLY_DELAY_SECONDS = 10;
+
 export default function AdminScreen() {
   const [selectedVideos, setSelectedVideos] = useState<string[]>([]);
   const [videoOptions, setVideoOptions] = useState<VideoOption[]>([]);
@@ -82,9 +86,11 @@ export default function AdminScreen() {
   const manageSheetRef = useRef<TrueSheet>(null);
   const bannerUploadSheetRef = useRef<TrueSheet>(null);
   const manageBannersSheetRef = useRef<TrueSheet>(null);
-  const [delay, setDelay] = useState(30);
+  const [delay, setDelay] = useState(DEFAULT_DELAY_SECONDS);
   const [loading, setLoading] = useState(false);
   const [tokensCount, setTokensCount] = useState(0);
+  const [totalUsers, setTotalUsers] = useState<number | null>(null);
+  const [locationUsers, setLocationUsers] = useState<number | null>(null);
   const { userDoc } = useAuth(); // Add 'user' from auth context
   const user = FIREBASE_AUTH.currentUser; // Get current authenticated user
   const [title, setTitle] = useState("Stadium Takeover");
@@ -142,6 +148,8 @@ export default function AdminScreen() {
 
       if (data.success) {
         setTokensCount(data.pushEnabledUsers);
+        setTotalUsers(data.totalUsers ?? null);
+        setLocationUsers(data.locationUsers ?? null);
         const fetchedAtMs =
           typeof data.locationsFetchedAtMs === "number"
             ? data.locationsFetchedAtMs
@@ -349,24 +357,6 @@ export default function AdminScreen() {
       return;
     }
 
-    // Videos without a bundled counterpart can't play on app versions that
-    // predate cloud-delivered videos — make the admin acknowledge that.
-    const newOnly = selectedVideos.filter((id) => {
-      const option = videoOptions.find((opt) => opt.file === id);
-      return option ? !option.legacy : false;
-    });
-    if (newOnly.length > 0) {
-      Alert.alert(
-        "Heads up",
-        "Some selected videos only play on the latest app version. Users on older versions will see an error instead.",
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Send Anyway", onPress: () => doSend() },
-        ],
-      );
-      return;
-    }
-
     doSend();
   };
 
@@ -460,26 +450,19 @@ export default function AdminScreen() {
 
           {/* Audience */}
           <View style={styles.section}>
-            <View style={[styles.row, styles.rowLast]}>
+            <View style={styles.row}>
               <View style={styles.iconTile}>
                 <Users size={17} color={colors.primary} />
               </View>
               <View style={styles.rowBody}>
-                <Text style={styles.rowTitle}>Reachable users</Text>
+                <Text style={styles.rowTitle}>All users</Text>
                 <Text style={styles.rowDescription}>
-                  Have push notifications enabled
-                </Text>
-                <Text
-                  style={[
-                    styles.rowDescription,
-                    locationsStale && styles.rowDescriptionStale,
-                  ]}
-                >
-                  {locationsAgeText}
+                  {totalUsers === null ? "–" : formatCount(tokensCount)} with push
+                  notifications enabled
                 </Text>
               </View>
               <Text style={styles.audienceCount}>
-                {formatCount(tokensCount)}
+                {totalUsers === null ? "–" : formatCount(totalUsers)}
               </Text>
               <TouchableOpacity
                 style={styles.refreshButton}
@@ -492,6 +475,25 @@ export default function AdminScreen() {
                   <RefreshCw size={16} color={colors.primary} />
                 )}
               </TouchableOpacity>
+            </View>
+            <View style={[styles.row, styles.rowLast]}>
+              <View style={styles.iconTile}>
+                <MapPin size={17} color={colors.primary} />
+              </View>
+              <View style={styles.rowBody}>
+                <Text style={styles.rowTitle}>Location enabled</Text>
+                <Text
+                  style={[
+                    styles.rowDescription,
+                    locationsStale && styles.rowDescriptionStale,
+                  ]}
+                >
+                  {locationsAgeText}
+                </Text>
+              </View>
+              <Text style={styles.audienceCount}>
+                {locationUsers === null ? "–" : formatCount(locationUsers)}
+              </Text>
             </View>
           </View>
 
@@ -514,7 +516,14 @@ export default function AdminScreen() {
                   adminOnly ? colors.onPrimary : colors.surfaceVariant
                 }
                 ios_backgroundColor={colors.border}
-                onValueChange={setAdminOnly}
+                onValueChange={(on) => {
+                  setAdminOnly(on);
+                  // Reset on the way out too, so a real send never inherits
+                  // the short test countdown.
+                  setDelay(
+                    on ? ADMIN_ONLY_DELAY_SECONDS : DEFAULT_DELAY_SECONDS,
+                  );
+                }}
                 value={adminOnly}
               />
             </View>
